@@ -759,6 +759,16 @@ footer a{color:var(--ds-ink);text-underline-offset:3px}
 .auth-msg{border-radius:12px;padding:13px 15px;font-size:14.5px;line-height:1.55;margin-bottom:16px}
 .auth-msg.err{background:#fbeae8;color:#8c2b1f;border:1px solid #f0c4bd}
 .auth-msg.ok{background:#e2f2e4;color:#1e7a43;border:1px solid #bfe3c8}
+.pass-hint{font-size:12.5px;color:var(--ds-muted-ink);margin:-8px 0 14px;line-height:1.5}
+.pass-box{background:var(--ds-white);border:1px solid var(--ds-line);border-radius:14px;
+  padding:22px;margin-bottom:22px;box-shadow:0 4px 16px rgba(23,23,23,.04)}
+.pass-box h3{margin:0 0 6px;font-size:18px}
+.pass-box .auth-sub{color:var(--ds-muted-ink);line-height:1.6;margin:0 0 18px;font-size:14.5px}
+.pass-box .btn{width:auto}
+@media(max-width:560px){.pass-box{padding:20px}.pass-box .btn{width:100%}}
+.ps-pass{border-top:1px solid var(--ds-line);margin-top:20px;padding-top:18px}
+.ps-pass h3{font-size:16px;margin:0 0 6px}
+.ps-pass p{color:var(--ds-muted-ink);font-size:14px;line-height:1.55;margin:0 0 14px}
 .profile-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--ds-white);
   border:1px solid var(--ds-line);border-radius:14px;padding:14px 18px;margin-bottom:22px}
 .profile-bar .p-mail{font-weight:600;font-size:15px;overflow-wrap:anywhere}
@@ -966,10 +976,33 @@ var WHATSAPP_DUENO = "526568355222";
    Las contraseñas las guarda Supabase Auth con hash en el
    servidor; nunca pasan ni se devuelven en texto plano aquí.
    Tablas: profiles, cafe_tables, sessions, orders, order_items.
+   Seguridad real (servidor, no esta página): RLS owner/admin-only
+   aplicado en Supabase el 2026-12-18 sobre sessions/orders/
+   order_items/profiles — leer pedidos/ventas y cerrar sesiones
+   (confirmar pago) solo lo puede un perfil owner/admin; el cliente
+   anónimo solo inserta su sesión/pedido y lee cafe_tables. Los
+   chequeos de abajo (OWNER_EMAILS/isOwnerAdmin) son solo de
+   interfaz: aunque alguien los salte en su navegador, RLS le
+   niega los datos del dueño. No hay perfiles staff/cocina: el
+   panel es solo dueño y admin.
    ============================================================ */
 var SUPABASE_URL = "https://lqknvtzpqsalbehwueko.supabase.co";
 var SUPABASE_PUBLISHABLE_KEY = "sb_publishable_9fxQIOZaZ3AaaHCLK58fEg_nFRtRK8p";
 var SITE_URL = "https://fourthcafe.net/";
+/* Tipo de enlace de correo (invitación de admin, recuperación, etc.).
+   Se lee ANTES de crear el cliente: supabase-js consume el hash al
+   iniciar sesión y lo borra de la URL. Sin esto, quien abre su
+   invitación entra sin que nunca se le pida crear su contraseña. */
+var AUTH_LINK = (function(){
+  try{
+    var h=new URLSearchParams(location.hash.replace(/^#/,""));
+    var q=new URLSearchParams(location.search);
+    return {
+      type:(h.get("type")||q.get("type")||"").toLowerCase(),
+      error:h.get("error_description")||q.get("error_description")||h.get("error")||q.get("error")||""
+    };
+  }catch(e){return {type:"",error:""}}
+})();
 var sb = (window.supabase && window.supabase.createClient)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
   : null;
@@ -989,8 +1022,12 @@ function isOwnerAdmin(){
 /* Acceso del dueño y su perfil propio */
 var auth = {
   user:null, profile:null, ready:false,
-  mode:"password", /* password | otp-email | otp-code | forgot | recovery */
-  email:"", msg:"", msgKind:"", busy:false, resendAt:0, recovery:false
+  mode:"password", /* password | create | otp-email | otp-code | forgot */
+  email:"", msg:"", msgKind:"", busy:false, resendAt:0,
+  /* "invite" = primera contraseña (admin/cliente invitado),
+     "recovery" = contraseña nueva desde el enlace de recuperación */
+  setPass:(AUTH_LINK.type==="invite"||AUTH_LINK.type==="recovery")?AUTH_LINK.type:"",
+  setPassRouted:false, showPassForm:false
 };
 var tableIdByNum = {};   /* mesa 1-5 -> cafe_tables.id */
 var numByTableId = {};   /* cafe_tables.id -> mesa 1-5 */
@@ -1478,8 +1515,12 @@ async function verifyOtp(ev){
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
   setAuthMsg("","");
 }
+/* Sirve para crear la primera contraseña (admin invitado que aún no
+   tiene) y para recuperarla: Supabase manda un enlace y al abrirlo
+   la página pide crear la contraseña (ver AUTH_LINK / auth.setPass). */
 async function sendRecovery(ev){
   ev.preventDefault(); if(!sb||auth.busy)return;
+  var creating=auth.mode==="create";
   var email=readAuthEmail();
   if(!validEmail(email)){setAuthMsg("err","Escribe un correo válido.");renderAll();return}
   auth.busy=true;renderAll();
@@ -1487,7 +1528,9 @@ async function sendRecovery(ev){
   auth.busy=false;
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
   auth.mode="password";
-  setAuthMsg("ok","Si "+email+" tiene cuenta del equipo, te llegará un correo para crear una contraseña nueva. El enlace vence por seguridad.");
+  setAuthMsg("ok",creating
+    ? "Si "+email+" tiene invitación o cuenta del equipo, te llegará un correo con un enlace para crear tu contraseña. Ábrelo y créala ahí; el enlace vence por seguridad."
+    : "Si "+email+" tiene cuenta del equipo, te llegará un correo para crear una contraseña nueva. El enlace vence por seguridad.");
   renderAll();
 }
 async function saveNewPassword(ev){
@@ -1499,13 +1542,23 @@ async function saveNewPassword(ev){
   var r=await sb.auth.updateUser({password:p1});
   auth.busy=false;
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
-  auth.recovery=false;auth.mode="password";
-  setAuthMsg("ok","Contraseña guardada. Ya estás dentro de tu panel.");
+  var wasInvite=auth.setPass==="invite";
+  auth.setPass="";auth.showPassForm=false;auth.mode="password";
+  setAuthMsg("ok",wasInvite
+    ? "Contraseña creada. Ya puedes entrar con tu correo y tu contraseña."
+    : "Contraseña guardada. Ya estás dentro de tu panel.");
   renderAll();
+}
+function toggleOwnerPassForm(){
+  auth.showPassForm=!auth.showPassForm;
+  setAuthMsg("","");
+  renderAll();
+  var f=$("auth-new-pass"); if(f)f.focus();
 }
 async function signOut(){
   if(sb)await sb.auth.signOut();
-  auth.user=null;auth.profile=null;auth.mode="password";setAuthMsg("","");
+  auth.user=null;auth.profile=null;auth.mode="password";
+  auth.setPass="";auth.showPassForm=false;setAuthMsg("","");
   renderAll();
 }
 
@@ -1522,14 +1575,25 @@ function authCard(view){
   var emailField='<div class="auth-field"><label for="auth-email">Correo</label>'
     +'<input id="auth-email" type="email" autocomplete="email" inputmode="email" placeholder="tu@correo.com" value="'+esc(auth.email)+'" required></div>';
   var body="";
-  if(auth.recovery){
-    body='<p class="auth-sub">Crea tu contraseña nueva para entrar a tu panel.</p>'+msg
+  if(auth.setPass){
+    var invite=auth.setPass==="invite";
+    body='<p class="auth-sub">'
+      +(invite
+        ? 'Te invitaron al equipo de Fourth Café. Crea tu contraseña para entrar a tu panel'+(auth.user&&auth.user.email?' con <b>'+esc(auth.user.email)+'</b>':"")+'.'
+        : 'Crea tu contraseña nueva para entrar a tu panel.')
+      +'</p>'+msg
       +'<form onsubmit="saveNewPassword(event)">'
-      +'<div class="auth-field"><label for="auth-new-pass">Contraseña nueva</label>'
-      +'<input id="auth-new-pass" type="password" autocomplete="new-password" minlength="8" required></div>'
+      +'<div class="auth-field"><label for="auth-new-pass">'+(invite?"Crea tu contraseña":"Contraseña nueva")+'</label>'
+      +'<input id="auth-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
       +'<div class="auth-field"><label for="auth-new-pass2">Repítela</label>'
       +'<input id="auth-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
-      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":"Guardar contraseña")+'</button></form>';
+      +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
+      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":(invite?"Crear mi contraseña":"Guardar contraseña"))+'</button></form>';
+  }else if(auth.mode==="create"){
+    body='<p class="auth-sub">¿Te invitaron como dueño o admin y aún no tienes contraseña? Escribe tu correo del equipo y te mandamos un enlace para crearla.</p>'+msg
+      +'<form onsubmit="sendRecovery(event)">'+emailField
+      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Enviando…":"Enviar enlace para crearla")+'</button></form>'
+      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Ya tengo contraseña, entrar</button></div>';
   }else if(auth.mode==="otp-email"){
     body='<p class="auth-sub">Te enviamos un código de acceso a tu correo, válido por tiempo limitado. Sin contraseña.</p>'+msg
       +'<form onsubmit="sendOtp(event)">'+emailField
@@ -1564,25 +1628,42 @@ function authCard(view){
       +'<input id="auth-pass" type="password" autocomplete="current-password" placeholder="Tu contraseña" required></div>'
       +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Entrando…":"Entrar")+'</button></form>'
       +'<div class="auth-links">'
+      +'<button type="button" onclick="authGo(\'create\')">¿Primera vez? Crea tu contraseña</button>'
       +'<button type="button" onclick="authGo(\'forgot\')">¿Olvidaste tu contraseña?</button>'
       +'<button type="button" onclick="authGo(\'otp-email\')">Entrar con un código al correo</button></div>';
   }
   return '<div class="auth-wrap"><div class="auth-card">'
     +ownerTop()
-    +'<h2>Acceso del equipo</h2>'+body+'</div></div>';
+    +'<h2>'+(auth.setPass==="invite"?"Crea tu contraseña":auth.setPass?"Contraseña nueva":auth.mode==="create"?"Crea tu contraseña":"Acceso del equipo")+'</h2>'+body+'</div></div>';
 }
 function profileBar(){
   var p=auth.profile||{};
   return '<div class="profile-bar"><img src="data:image/png;base64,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" alt="" aria-hidden="true" style="height:30px;width:auto">'
     +'<span class="p-mail">'+esc(p.email||(auth.user&&auth.user.email)||"")+'</span>'
     +'<span class="p-role">'+esc(roleLabel(p.role))+'</span><span class="sp"></span>'
+    +'<button class="mini-btn light" onclick="toggleOwnerPassForm()" aria-expanded="'+(!!auth.showPassForm)+'">Mi contraseña</button>'
     +'<button class="mini-btn light" onclick="signOut()">Cerrar sesión</button></div>';
+}
+/* Crear o cambiar la contraseña ya dentro del panel (p. ej. si el
+   admin entró con código al correo y aún no tiene contraseña). */
+function ownerPassBox(){
+  if(!auth.showPassForm&&!auth.msg)return "";
+  var msg=auth.msg?'<div class="auth-msg '+auth.msgKind+'" role="status">'+esc(auth.msg)+'</div>':"";
+  if(!auth.showPassForm)return msg;
+  return '<div class="pass-box"><h3>Mi contraseña</h3>'
+    +'<p class="auth-sub">Crea tu contraseña o cámbiala. Con ella entras junto con tu correo del equipo.</p>'+msg
+    +'<form onsubmit="saveNewPassword(event)">'
+    +'<div class="auth-field"><label for="auth-new-pass">Contraseña nueva</label>'
+    +'<input id="auth-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
+    +'<div class="auth-field"><label for="auth-new-pass2">Repítela</label>'
+    +'<input id="auth-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
+    +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":"Guardar contraseña")+'</button></form></div>';
 }
 /* Devuelve el HTML de acceso si el panel no debe mostrarse todavía. */
 function panelGate(view){
   if(!sb)return '<div class="auth-wrap"><div class="auth-card">'+ownerTop()+'<h2>Acceso del equipo</h2>'
     +'<p class="auth-sub">No se pudo cargar el acceso. Revisa tu conexión y recarga la página.</p></div></div>';
-  if(auth.recovery)return authCard(view);
+  if(auth.setPass&&auth.user&&isOwnerEmail(auth.user.email))return authCard(view);
   if(!auth.ready)return '<div class="auth-wrap"><div class="auth-card">'+ownerTop()+'<h2>Acceso del equipo</h2>'
     +'<p class="auth-sub">Cargando tu sesión…</p></div></div>';
   if(!auth.user)return authCard(view);
@@ -1770,15 +1851,31 @@ async function onAuthUser(user){
   auth.user=user||null;auth.ready=true;
   if(auth.user){await loadProfile();if(isOwnerAdmin()){await loadStaffData();startRealtime()}}
   else auth.profile=null;
+  /* Enlace de invitación/recuperación: llevar directo a crear la
+     contraseña, una sola vez para no borrar lo que ya escribió. */
+  if(auth.setPass&&!auth.setPassRouted){
+    auth.setPassRouted=true;
+    if(auth.user&&isOwnerEmail(auth.user.email)){setView("dueno");return}
+    if(auth.user){state.view="cliente";cust.open=true;renderAll();return}
+    /* Enlace vencido o ya usado: sin sesión no se puede guardar. */
+    auth.setPass="";auth.mode="create";
+    setAuthMsg("err","Ese enlace ya venció o ya se usó. Escribe tu correo y te mandamos uno nuevo para crear tu contraseña.");
+    setCustMsg("err","Ese enlace ya venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?» o crea tu cuenta.");
+  }
   renderAll();
 }
 function initAuth(){
   if(!sb){auth.ready=true;return}
+  if(AUTH_LINK.error&&!auth.setPass){
+    auth.mode="create";
+    setAuthMsg("err","Ese enlace ya venció o ya se usó. Escribe tu correo y te mandamos uno nuevo para crear tu contraseña.");
+    setCustMsg("err","Ese enlace ya venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?» o crea tu cuenta.");
+  }
   sb.auth.onAuthStateChange(function(event,session){
     if(event==="PASSWORD_RECOVERY"){
-      auth.recovery=true;auth.user=session?session.user:null;auth.ready=true;
-      if(auth.user&&isOwnerEmail(auth.user.email)){setView("dueno")}
-      else{state.view="cliente";cust.open=true;renderAll()}
+      if(!auth.setPass)auth.setPass="recovery";
+      /* fuera del callback para no bloquear el cliente de auth */
+      setTimeout(function(){onAuthUser(session?session.user:null)},0);
       return;
     }
     /* fuera del callback para no bloquear el cliente de auth */
@@ -1861,6 +1958,7 @@ function renderOwner(){
     : '<div class="empty-note"><img class="iso-empty" src="data:image/png;base64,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" alt="" aria-hidden="true">Aún no hay pedidos.</div>';
   $("view-dueno-main").innerHTML = ownerTop()
     +profileBar()
+    +ownerPassBox()
     +'<h2>Tu café, de un vistazo.</h2>'
     +'<div class="stats">'
     +'<div class="stat"><span>Ventas del día</span><b>'+money(ventas)+'</b></div>'
@@ -1881,7 +1979,7 @@ function renderOwner(){
    sus pedidos de esta visita. La cuenta es de Supabase Auth;
    no da acceso al panel del dueño (ver isOwnerAdmin).
    ============================================================ */
-var cust={open:false,mode:"login",email:"",name:"",msg:"",msgKind:"",busy:false};
+var cust={open:false,mode:"login",email:"",name:"",msg:"",msgKind:"",busy:false,showPassForm:false};
 var ICON_PERSON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg>';
 function customerName(){
   if(!auth.user)return null;
@@ -1915,10 +2013,11 @@ async function custSignIn(ev){
 async function custSignUp(ev){
   ev.preventDefault(); if(!sb||cust.busy)return;
   var name=cust.name.trim(), email=cust.email.trim().toLowerCase(),
-      pass=($("cust-pass")||{}).value||"";
+      pass=($("cust-pass")||{}).value||"", pass2=($("cust-pass2")||{}).value||"";
   if(!name){setCustMsg("err","Escribe tu nombre.");renderProfile();return}
   if(!validEmail(email)){setCustMsg("err","Escribe un correo válido.");renderProfile();return}
-  if(pass.length<8){setCustMsg("err","Usa una contraseña de al menos 8 caracteres.");renderProfile();return}
+  if(pass.length<8){setCustMsg("err","Crea una contraseña de al menos 8 caracteres.");renderProfile();return}
+  if(pass!==pass2){setCustMsg("err","Las contraseñas no coinciden.");renderProfile();return}
   cust.busy=true;renderProfile();
   var r=await sb.auth.signUp({email:email,password:pass,
     options:{data:{full_name:name},emailRedirectTo:SITE_URL}});
@@ -1953,12 +2052,21 @@ async function custSavePassword(ev){
   var r=await sb.auth.updateUser({password:p1});
   cust.busy=false;
   if(r.error){setCustMsg("err",authErrorText(r.error));renderProfile();return}
-  auth.recovery=false;
-  setCustMsg("ok","Contraseña guardada. Ya estás dentro de tu perfil.");
+  var wasInvite=auth.setPass==="invite";
+  auth.setPass="";cust.showPassForm=false;
+  setCustMsg("ok",wasInvite
+    ? "Contraseña creada. Ya puedes entrar con tu correo y tu contraseña."
+    : "Contraseña guardada. Ya estás dentro de tu perfil.");
   renderAll();
 }
-async function custSignOut(){
+function toggleCustPassForm(){
+  cust.showPassForm=!cust.showPassForm;
   setCustMsg("","");
+  renderProfile();
+  var f=$("cust-new-pass"); if(f)f.focus();
+}
+async function custSignOut(){
+  setCustMsg("","");cust.showPassForm=false;
   await signOut();
   cust.mode="login";renderProfile();
 }
@@ -1979,20 +2087,28 @@ function renderProfile(){
   ov.classList.toggle("open",cust.open&&state.view==="cliente");
   if(!cust.open)return;
   var msg=cust.msg?'<div class="auth-msg '+cust.msgKind+'" role="status">'+esc(cust.msg)+'</div>':"";
-  var head='<div class="ps-head"><h2>Mi perfil</h2>'
-    +'<button class="ps-close" onclick="closeProfile()" aria-label="Cerrar">✕</button></div>';
+  var creatingPass=!!(auth.setPass&&auth.user&&!isOwnerEmail(auth.user.email));
+  var head='<div class="ps-head"><h2>'
+    +(creatingPass?(auth.setPass==="invite"?"Crea tu contraseña":"Contraseña nueva"):"Mi perfil")
+    +'</h2><button class="ps-close" onclick="closeProfile()" aria-label="Cerrar">✕</button></div>';
   var body="";
   if(!sb){
     body='<p class="ps-sub">No se pudo cargar el acceso. Revisa tu conexión y recarga la página.</p>';
-  }else if(auth.recovery&&auth.user&&!isOwnerEmail(auth.user.email)){
-    body='<p class="ps-sub">Crea tu contraseña nueva para entrar a tu perfil.</p>'+msg
+  }else if(creatingPass){
+    var invite=auth.setPass==="invite";
+    body='<p class="ps-sub">'
+      +(invite
+        ? 'Crea tu contraseña para entrar a tu perfil con <b>'+esc(auth.user.email||"")+'</b>.'
+        : 'Crea tu contraseña nueva para entrar a tu perfil.')
+      +'</p>'+msg
       +'<form onsubmit="custSavePassword(event)">'
-      +'<div class="auth-field"><label for="cust-new-pass">Contraseña nueva</label>'
-      +'<input id="cust-new-pass" type="password" autocomplete="new-password" minlength="8" required></div>'
+      +'<div class="auth-field"><label for="cust-new-pass">'+(invite?"Crea tu contraseña":"Contraseña nueva")+'</label>'
+      +'<input id="cust-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
       +'<div class="auth-field"><label for="cust-new-pass2">Repítela</label>'
       +'<input id="cust-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
+      +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
       +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
-      +(cust.busy?"Guardando…":"Guardar contraseña")+'</button></form>';
+      +(cust.busy?"Guardando…":(invite?"Crear mi contraseña":"Guardar contraseña"))+'</button></form>';
   }else if(auth.user){
     var mine=state.orders.filter(function(o){return o.mine}).slice().reverse();
     body='<div class="ps-user"><span class="pf-ava" aria-hidden="true">'
@@ -2003,6 +2119,18 @@ function renderProfile(){
       +'<h3 class="ps-orders-t">Mis pedidos</h3>'
       +(mine.length?mine.map(function(o){return orderCard(o,true)}).join("")
         :'<p class="empty-note">Todavía no pides en esta visita.<br>Elige tu mesa y pide lo que se te antoje ☕</p>')
+      +'<div class="ps-pass"><h3>Mi contraseña</h3>'
+      +'<p>Crea tu contraseña o cámbiala. Con ella entras junto con tu correo.</p>'
+      +(cust.showPassForm
+        ? '<form onsubmit="custSavePassword(event)">'
+          +'<div class="auth-field"><label for="cust-new-pass">Contraseña nueva</label>'
+          +'<input id="cust-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
+          +'<div class="auth-field"><label for="cust-new-pass2">Repítela</label>'
+          +'<input id="cust-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
+          +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
+          +(cust.busy?"Guardando…":"Guardar contraseña")+'</button></form>'
+        : '<button class="btn btn-cream" onclick="toggleCustPassForm()">Crear o cambiar mi contraseña</button>')
+      +'</div>'
       +'<div class="ps-actions">'
       +(isOwnerAdmin()?'<button class="btn btn-brown" onclick="closeProfile();setView(\'dueno\')">Ir al panel del dueño</button>':"")
       +'<button class="btn btn-cream" onclick="custSignOut()">Cerrar sesión</button></div>';
@@ -2011,10 +2139,12 @@ function renderProfile(){
       +'<input id="cust-email" type="email" autocomplete="email" inputmode="email" '
       +'placeholder="tu@correo.com" value="'+esc(cust.email)+'" '
       +'oninput="cust.email=this.value" required></div>';
-    var passField='<div class="auth-field"><label for="cust-pass">Contraseña</label>'
+    var passField='<div class="auth-field"><label for="cust-pass">'
+      +(cust.mode==="signup"?"Crea tu contraseña":"Contraseña")+'</label>'
       +'<input id="cust-pass" type="password" autocomplete="'
       +(cust.mode==="signup"?"new-password":"current-password")
-      +'" placeholder="Tu contraseña" required></div>';
+      +'" '+(cust.mode==="signup"?'minlength="8" placeholder="Mínimo 8 caracteres"':'placeholder="Tu contraseña"')
+      +' required></div>';
     body='<p class="ps-sub">Tu cuenta de Fourth Café: tu perfil y tus pedidos en un solo lugar.</p>'
       +'<div class="ps-tabs" role="tablist" aria-label="Acceso de cliente">'
       +'<button class="'+(cust.mode!=="signup"?"on":"")+'" onclick="custGo(\'login\')">Iniciar sesión</button>'
@@ -2026,6 +2156,9 @@ function renderProfile(){
         +'<input id="cust-name" type="text" autocomplete="name" placeholder="Tu nombre" '
         +'value="'+esc(cust.name)+'" oninput="cust.name=this.value" required></div>'
         +emailField+passField
+        +'<div class="auth-field"><label for="cust-pass2">Repítela</label>'
+        +'<input id="cust-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
+        +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
         +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
         +(cust.busy?"Creando tu cuenta…":"Crear mi cuenta")+'</button></form>';
     }else if(cust.mode==="forgot"){
