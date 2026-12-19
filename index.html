@@ -503,6 +503,8 @@ h3.screen-t{font-size:24px;letter-spacing:-.02em}
 .comp-row label{color:var(--ds-muted-ink)}
 .comp-row select{background:var(--ds-white);border:1px solid var(--ds-line);border-radius:10px;min-height:42px}
 .cartbar{background:linear-gradient(180deg,rgba(255,255,255,0),#fff 32%)}
+.in-cart{margin-top:10px;background:var(--ds-soft);border-radius:10px;padding:8px 11px;font-size:12.5px;color:var(--ds-muted-ink);line-height:1.5}
+.in-cart b{color:var(--ds-ink)}
 .cart-count svg{color:var(--ds-ink)}
 .note{color:var(--ds-muted-ink)}
 .note a{color:var(--ds-accent-ink);text-underline-offset:3px}
@@ -883,7 +885,7 @@ footer a{color:var(--ds-ink);text-underline-offset:3px}
       <a href="#horario" onclick="return goSection(event,'horario')">Horario</a>
       <a href="#visitanos" onclick="return goSection(event,'visitanos')">Ubicación</a>
       <a href="#lealtad" onclick="return goSection(event,'lealtad')">Lealtad</a>
-      <a href="https://wa.me/526568355222?text=%C2%A1Hola%20FOURTH%20CAF%C3%89!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      <a href="https://wa.me/526568355222?text=Hola%20FOURTH%20CAFE!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer">WhatsApp</a>
     </nav>
     <a class="h-cta" href="#pedir" onclick="return headerOrder(event)">Pedir</a>
     <div class="views" role="group" aria-label="Interfaz">
@@ -988,7 +990,7 @@ footer a{color:var(--ds-ink);text-underline-offset:3px}
         <p class="pl-kicker">¿Tienes prisa?</p>
         <h2>Pide antes de llegar.</h2>
         <p class="pl-text">Ordena con anticipación por WhatsApp al 656 835 5222 —solo mensajes, no llamadas— y recoge tu café más rápido. También estamos en DiDi Food.</p>
-        <a class="pl-wa" href="https://wa.me/526568355222?text=%C2%A1Hola%20FOURTH%20CAF%C3%89!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer" aria-label="Pedir por WhatsApp al 656 835 5222, solo mensajes, no llamadas">SOLO WHATSAPP&nbsp;·&nbsp; 656 835 5222</a>
+        <a class="pl-wa" href="https://wa.me/526568355222?text=Hola%20FOURTH%20CAFE!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer" aria-label="Pedir por WhatsApp al 656 835 5222, solo mensajes, no llamadas">SOLO WHATSAPP&nbsp;·&nbsp; 656 835 5222</a>
         <p class="pl-wa-note">Solo mensajes de WhatsApp · No llamadas</p>
       </div>
       <a class="pl-didi" href="https://oia.didiglobal.com/dlp/cVcdwC" target="_blank" rel="noopener noreferrer" aria-label="Pedir Fourth Café por DiDi Food">
@@ -1007,7 +1009,7 @@ footer a{color:var(--ds-ink);text-underline-offset:3px}
       <a href="#horario" onclick="return goSection(event,'horario')">Horario</a>
       <a href="#visitanos" onclick="return goSection(event,'visitanos')">Ubicación</a>
       <a href="#lealtad" onclick="return goSection(event,'lealtad')">Tarjeta de lealtad</a>
-      <a href="https://wa.me/526568355222?text=%C2%A1Hola%20FOURTH%20CAF%C3%89!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      <a href="https://wa.me/526568355222?text=Hola%20FOURTH%20CAFE!%20Quiero%20hacer%20un%20pedido%3A" target="_blank" rel="noopener noreferrer">WhatsApp</a>
       <a href="https://oia.didiglobal.com/dlp/cVcdwC" target="_blank" rel="noopener noreferrer">DiDi Food</a>
       <a href="https://www.instagram.com/cafe.fourth/" target="_blank" rel="noopener noreferrer">Instagram @cafe.fourth</a>
     </nav>
@@ -1081,6 +1083,9 @@ function isOwnerEmail(email){
 }
 function isOwnerAdmin(){
   if(!auth.user||!isOwnerEmail(auth.user.email)||!auth.profile)return false;
+  /* El perfil debe ser de esta misma cuenta, no de otro correo. */
+  if(auth.profile.email&&String(auth.profile.email).trim().toLowerCase()
+      !==String(auth.user.email||"").trim().toLowerCase())return false;
   var r=String(auth.profile.role||"").toLowerCase();
   return r.indexOf("owner")>=0||r.indexOf("admin")>=0||r.indexOf("duen")>=0||r.indexOf("dueñ")>=0;
 }
@@ -1088,7 +1093,7 @@ function isOwnerAdmin(){
 /* Acceso del dueño y su perfil propio */
 var auth = {
   user:null, profile:null, ready:false,
-  mode:"password", /* password | create | otp-email | otp-code | forgot */
+  mode:"password", /* password (iniciar sesión) | signup (crear cuenta) | otp-email | otp-code | forgot */
   email:"", msg:"", msgKind:"", busy:false, resendAt:0,
   /* "invite" = primera contraseña (admin/cliente invitado),
      "recovery" = contraseña nueva desde el enlace de recuperación */
@@ -1148,8 +1153,62 @@ var state = {
   accountRequested:false,
   waBlocked:false,        /* el navegador bloqueó abrir WhatsApp */
   thanksKind:"paid",      /* paid | caja */
+  sessionClosed:false,    /* cuenta pagada: no restaurar mesa/carrito */
   note:""
 };
+
+/* Carrito y mesa sobreviven una recarga (sessionStorage, solo esta
+   pestaña y por 4 horas). Al restaurar, nombre y precio se vuelven a
+   leer del menú: lo guardado nunca manda sobre el precio real. */
+var ORDER_STORE_KEY="fourth-cafe-pedido-v1";
+function persistOrderState(){
+  try{
+    if(state.sessionClosed||(!state.mesa&&!cartCount())){sessionStorage.removeItem(ORDER_STORE_KEY);return}
+    sessionStorage.setItem(ORDER_STORE_KEY,JSON.stringify({
+      mesa:state.mesa,viaQR:state.viaQR,cat:state.cat,
+      sizeSel:state.sizeSel,compSel:state.compSel,note:state.note,
+      cart:Object.keys(state.cart).map(function(k){return{key:k,qty:state.cart[k].qty}}),
+      savedAt:Date.now()
+    }));
+  }catch(e){}
+}
+function clearPersistedOrderState(){
+  try{sessionStorage.removeItem(ORDER_STORE_KEY)}catch(e){}
+}
+function restoreOrderState(){
+  try{
+    var raw=sessionStorage.getItem(ORDER_STORE_KEY);
+    if(!raw)return false;
+    var d=JSON.parse(raw);
+    if(!d||Date.now()-(d.savedAt||0)>4*60*60*1000){clearPersistedOrderState();return false}
+    var mesa=parseInt(d.mesa,10);
+    if(mesa>=1&&mesa<=5){state.mesa=mesa;state.viaQR=!!d.viaQR}
+    if(CATEGORIES.some(function(c){return c.id===d.cat}))state.cat=d.cat;
+    PRODUCTS.forEach(function(p){
+      var si=d.sizeSel?parseInt(d.sizeSel[p.id],10):NaN;
+      if(p.sizes&&si>=0&&si<p.sizes.length)state.sizeSel[p.id]=si;
+      var ci=d.compSel?parseInt(d.compSel[p.id],10):NaN;
+      if(p.complemento&&ci>=0&&ci<COMPLEMENTOS.length)state.compSel[p.id]=ci;
+    });
+    state.cart={};
+    (Array.isArray(d.cart)?d.cart:[]).forEach(function(entry){
+      var parts=String(entry&&entry.key||"").split("|");
+      var p=PRODUCTS.filter(function(x){return x.id===parts[0]})[0];
+      var qty=parseInt(entry&&entry.qty,10);
+      if(!p||!(qty>=1))return;
+      var sizeIdx=p.sizes?parseInt(parts[1],10):null;
+      var compIdx=p.complemento?parseInt(parts[2],10):null;
+      if(p.sizes&&!(sizeIdx>=0&&sizeIdx<p.sizes.length))return;
+      if(p.complemento&&!(compIdx>=0&&compIdx<COMPLEMENTOS.length))return;
+      var item=cartItemFor(p,sizeIdx,compIdx);
+      item.qty=Math.min(qty,99);
+      state.cart[item.key]=item;
+    });
+    if(typeof d.note==="string")state.note=d.note.slice(0,500);
+    if(state.mesa)state.screen="menu";
+    return !!(state.mesa||cartCount());
+  }catch(e){return false}
+}
 
 function $(id){return document.getElementById(id)}
 function money(n){return "$"+n.toLocaleString("es-MX")}
@@ -1172,21 +1231,28 @@ function variantOf(p){
           comp:p.complemento?COMPLEMENTOS[compIdx]:null};
 }
 function cartKey(p,sizeIdx,compIdx){return p.id+"|"+(sizeIdx==null?"":sizeIdx)+"|"+(compIdx==null?"":compIdx)}
+function cartItemFor(p,sizeIdx,compIdx){
+  var size=p.sizes?p.sizes[sizeIdx]:null;
+  var comp=p.complemento?COMPLEMENTOS[compIdx]:null;
+  return {key:cartKey(p,sizeIdx,compIdx),pid:p.id,
+    name:p.name+(size?" · "+size.label:"")+(comp?" · "+comp:""),
+    baseName:p.name, sizeLabel:size?size.label:null,
+    complement:(comp&&comp!=="Sin complemento")?comp:null,
+    price:size?size.price:p.price,qty:0};
+}
 function addToCart(pid){
   var p=PRODUCTS.filter(function(x){return x.id===pid})[0]; if(!p)return;
   var v=variantOf(p);
   var key=cartKey(p,v.sizeIdx,v.compIdx);
-  if(!state.cart[key]) state.cart[key]={key:key,
-    name:p.name+(v.size?" · "+v.size.label:"")+(v.comp?" · "+v.comp:""),
-    baseName:p.name, sizeLabel:v.size?v.size.label:null,
-    complement:(v.comp&&v.comp!=="Sin complemento")?v.comp:null,
-    price:v.size?v.size.price:p.price,qty:0};
+  if(!state.cart[key]) state.cart[key]=cartItemFor(p,v.sizeIdx,v.compIdx);
   state.cart[key].qty++;
+  persistOrderState();
   renderPhone();
 }
 function changeQty(key,delta){
   var it=state.cart[key]; if(!it)return;
   it.qty+=delta; if(it.qty<=0) delete state.cart[key];
+  persistOrderState();
   renderPhone();
 }
 function qtyInCart(pid){
@@ -1194,6 +1260,14 @@ function qtyInCart(pid){
   var v=variantOf(p);
   var it=state.cart[cartKey(p,v.sizeIdx,v.compIdx)];
   return it?it.qty:0;
+}
+/* Todas las variantes de un producto ya en el carrito (para que la
+   tarjeta no parezca vacía al cambiar de tamaño o complemento). */
+function productCartEntries(pid){
+  return cartItems().filter(function(i){return i.pid===pid||i.key.indexOf(pid+"|")===0});
+}
+function productCartCount(pid){
+  return productCartEntries(pid).reduce(function(a,i){return a+i.qty},0);
 }
 
 /* ---------- pedidos / sesión ---------- */
@@ -1217,7 +1291,7 @@ function orderCard(o,inAccount){
     + '<div class="subtotal"><span class="time">'+o.time+'</span><span>Subtotal: <b>'+money(o.total)+'</b></span></div></div>';
 }
 function orderMessage(o){
-  var lines=["☕ *Nuevo pedido — FOURTH CAFÉ*","*"+mesaLabel(o.mesa)+"* · Pedido #"+String(o.num).padStart(3,"0"),""];
+  var lines=["*Nuevo pedido — FOURTH CAFÉ*","*"+mesaLabel(o.mesa)+"* · Pedido #"+String(o.num).padStart(3,"0"),""];
   o.items.forEach(function(i){lines.push("• "+i.qty+" × "+i.name+" — "+(i.price==null?"precio en caja":money(i.price*i.qty)))});
   if(o.customerName)lines.push("Cliente: "+o.customerName);
   if(o.note)lines.push("Nota: "+o.note);
@@ -1234,6 +1308,7 @@ function sendOrder(){
   state.orders.push(o);
   state.lastOrderNum=o.num;
   state.cart={}; state.note=""; state.accountRequested=false;
+  persistOrderState();
   state.waBlocked=!window.open(waLink(orderMessage(o)),"_blank");
   state.screen="success";
   renderAll(); scrollToPhone();
@@ -1241,7 +1316,7 @@ function sendOrder(){
 }
 function requestAccount(){
   var os=sessionOrders(); if(!os.length)return;
-  var lines=["🧾 *Solicitud de cuenta — FOURTH CAFÉ*","*"+mesaLabel(state.mesa)+"* quiere pagar.",""];
+  var lines=["*Solicitud de cuenta — FOURTH CAFÉ*","*"+mesaLabel(state.mesa)+"* quiere pagar.",""];
   os.forEach(function(o){lines.push("Pedido #"+String(o.num).padStart(3,"0")+" — "+money(o.total))});
   lines.push("","*Total acumulado: "+money(sessionTotal())+"*");
   state.waBlocked=!window.open(waLink(lines.join("\n")),"_blank");
@@ -1253,7 +1328,7 @@ function requestAccount(){
 }
 function payByPhone(){
   var os=sessionOrders();
-  var lines=["💳 *Pago por transferencia — FOURTH CAFÉ*","*"+mesaLabel(state.mesa)+"* pagó por transferencia ("+TRANSFER.banco+").",""];
+  var lines=["*Pago por transferencia — FOURTH CAFÉ*","*"+mesaLabel(state.mesa)+"* pagó por transferencia ("+TRANSFER.banco+").",""];
   os.forEach(function(o){lines.push("Pedido #"+String(o.num).padStart(3,"0")+" — "+money(o.total))});
   lines.push("","*Total: "+money(sessionTotal())+"*","Te comparto mi comprobante aquí mismo. ¡Gracias!");
   if(!window.open(waLink(lines.join("\n")),"_blank")){
@@ -1275,6 +1350,8 @@ function copyClabe(){
   }
 }
 function confirmPaid(){
+  state.sessionClosed=true;
+  clearPersistedOrderState();
   if(state.mesa)delete dbSessionByMesa[state.mesa];
   sessionOrders().forEach(function(o){o.paid=true;o.status="Entregado"});
   state.thanksKind="paid";state.waBlocked=false;
@@ -1282,9 +1359,11 @@ function confirmPaid(){
   renderAll(); scrollToPhone();
 }
 function closeSession(){
+  state.sessionClosed=false;
   state.mesa=state.viaQR?state.mesa:null;
   state.cart={}; state.note=""; state.payMethod=null; state.accountRequested=false; state.lastOrderNum=null;
   state.screen=state.viaQR?"menu":"mesa";
+  persistOrderState();
   renderAll();
   document.getElementById("pedir").scrollIntoView({behavior:"smooth"});
 }
@@ -1319,7 +1398,7 @@ function headerOrder(e){e.preventDefault();if(state.view!=="cliente")setView("cl
 function scrollToPhone(){var el=document.getElementById("pedir");if(el)el.scrollIntoView({behavior:"smooth",block:"start"})}
 function go(screen){state.screen=screen;renderPhone();scrollToPhone()}
 function selectMesa(m){
-  state.mesa=m;renderPhone();
+  state.mesa=m;state.sessionClosed=false;persistOrderState();renderPhone();
   var btn=document.querySelector("#phone-in .btn-brown");
   if(btn&&btn.getBoundingClientRect().bottom>window.innerHeight)
     setTimeout(function(){btn.scrollIntoView({behavior:"smooth",block:"center"})},60);
@@ -1396,7 +1475,7 @@ function screenMesa(){
 
 function screenMenu(){
   var tabs=CATEGORIES.map(function(c){
-    return '<button class="'+(state.cat===c.id?"on":"")+'" aria-pressed="'+(state.cat===c.id)+'" onclick="state.cat=\''+c.id+'\';renderPhone()">'+c.label+'</button>';
+    return '<button class="'+(state.cat===c.id?"on":"")+'" aria-pressed="'+(state.cat===c.id)+'" onclick="state.cat=\''+c.id+'\';persistOrderState();renderPhone()">'+c.label+'</button>';
   }).join("");
   var items=PRODUCTS.filter(function(p){return p.cat===state.cat}).map(function(p){
     var v=variantOf(p);
@@ -1404,20 +1483,32 @@ function screenMenu(){
     var qty=qtyInCart(p.id);
     var key=cartKey(p,v.sizeIdx,v.compIdx);
     var sizes=p.sizes?'<div class="size-row">'+p.sizes.map(function(s,i){
-      return '<button class="'+(i===v.sizeIdx?"on":"")+'" aria-pressed="'+(i===v.sizeIdx)+'" onclick="state.sizeSel[\''+p.id+'\']='+i+';renderPhone()">'+s.label+' · '+money(s.price)+'</button>';
+      return '<button class="'+(i===v.sizeIdx?"on":"")+'" aria-pressed="'+(i===v.sizeIdx)+'" onclick="state.sizeSel[\''+p.id+'\']='+i+';persistOrderState();renderPhone()">'+s.label+' · '+money(s.price)+'</button>';
     }).join("")+"</div>":"";
     var comp=p.complemento?'<div class="comp-row"><label for="comp-'+p.id+'">Complemento</label>'
-      +'<select id="comp-'+p.id+'" aria-label="Complemento para '+esc(p.name)+'" onchange="state.compSel[\''+p.id+'\']=this.selectedIndex;renderPhone()">'
+      +'<select id="comp-'+p.id+'" aria-label="Complemento para '+esc(p.name)+'" onchange="state.compSel[\''+p.id+'\']=this.selectedIndex;persistOrderState();renderPhone()">'
       +COMPLEMENTOS.map(function(c,i){return '<option'+(i===v.compIdx?" selected":"")+'>'+c+'</option>'}).join("")
       +'</select></div>':"";
+    var variantLabel=[v.size?v.size.label:null,v.comp].filter(Boolean).join(" · ");
+    var optionName=esc(p.name+(variantLabel?" · "+variantLabel:""));
     var control=qty>0
-      ? '<div class="stepper"><button onclick="changeQty(\''+key+'\',-1)" aria-label="Quitar uno">−</button><b>'+qty+'</b><button onclick="addToCart(\''+p.id+'\')" aria-label="Agregar uno más">+</button></div>'
-      : '<button class="add" onclick="addToCart(\''+p.id+'\')" aria-label="Agregar '+esc(p.name)+'">+</button>';
+      ? '<div class="stepper" role="group" aria-label="Cantidad de '+optionName+'"><button onclick="changeQty(\''+key+'\',-1)" aria-label="Quitar uno de '+optionName+'">−</button><b>'+qty+'</b><button onclick="addToCart(\''+p.id+'\')" aria-label="Agregar uno más de '+optionName+'">+</button></div>'
+      : '<button class="add" onclick="addToCart(\''+p.id+'\')" aria-label="Agregar '+optionName+'">+</button>';
+    var totalQty=productCartCount(p.id);
+    var inCart=(totalQty>0&&(p.sizes||p.complemento))
+      ? '<div class="in-cart" role="status"><b>En tu pedido: '+totalQty+' en total</b> · '
+        +productCartEntries(p.id).map(function(e){
+            var parts=[e.sizeLabel,e.complement||(p.complemento?"Sin complemento":null)].filter(Boolean).join(" · ");
+            return e.qty+" × "+esc(parts||p.name);
+          }).join(" · ")
+        +'<br>El +/− ajusta solo la opción elegida arriba.</div>'
+      : "";
     return '<div class="item"><div class="item-top">'
       +(p.img?'<img '+(p.contain?'class="contain" ':"")+'src="'+p.img+'" alt="'+esc(p.name)+'" loading="lazy">':'<div class="mono" aria-hidden="true">'+esc(p.name.charAt(0))+'</div>')
       +'<div class="info"><b>'+esc(p.name)+'</b><span>'+esc(p.desc)+'</span></div>'
       +'<span class="price">'+money(price)+'</span>'+control+'</div>'
       +((sizes||comp)?'<div class="item-controls">'+sizes+comp+'</div>':"")
+      +inCart
       +'</div>';
   }).join("");
   var n=cartCount();
@@ -1447,7 +1538,7 @@ function screenReview(){
     + rows
     +'<div class="total-row"><span>Total</span><b>'+money(cartTotal())+'</b></div>'
     +'<label style="font-size:13.5px;font-weight:600;display:block;margin:12px 0 6px" for="note">¿Alguna nota? <span style="color:var(--ink2);font-weight:400">(opcional)</span></label>'
-    +'<textarea id="note" placeholder="Ej. sin azúcar, leche de avena…" oninput="state.note=this.value">'+esc(state.note)+'</textarea>'
+    +'<textarea id="note" placeholder="Ej. sin azúcar, leche de avena…" oninput="state.note=this.value;persistOrderState()">'+esc(state.note)+'</textarea>'
     +'<div class="spacer"></div>'
     +'<button class="btn btn-wa" style="margin-top:16px" onclick="sendOrder()">Enviar pedido por WhatsApp</button>';
 }
@@ -1552,7 +1643,8 @@ function roleLabel(r){
   if(x.indexOf("owner")>=0||x.indexOf("duen")>=0||x.indexOf("dueñ")>=0)return "Dueño";
   if(x.indexOf("admin")>=0)return "Admin";
   if(x.indexOf("staff")>=0||x.indexOf("equipo")>=0||x.indexOf("kitchen")>=0||x.indexOf("cocina")>=0)return "Equipo";
-  return r||"Equipo";
+  if(x.indexOf("customer")>=0||x.indexOf("cliente")>=0||x.indexOf("user")>=0)return "Cliente";
+  return r||"Cliente";
 }
 function authErrorText(e){
   var m=String((e&&e.message)||e||"");
@@ -1587,6 +1679,45 @@ async function signInPassword(ev){
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
   setAuthMsg("","");
 }
+/* Crear cuenta del dueño/admin directo en la web: correo y la
+   contraseña que quieran, repetida dos veces. Solo los correos del
+   dueño/admin pueden registrarse aquí; cualquier otro correo crea su
+   cuenta de cliente en Cliente > Mi perfil. Crear la cuenta NO da el
+   rol: el panel se abre solo si el perfil en Supabase es owner/admin
+   (ver isOwnerAdmin/panelGate), así nadie se vuelve admin registrándose. */
+async function signUpOwner(ev){
+  ev.preventDefault(); if(!sb||auth.busy)return;
+  var email=readAuthEmail(),
+      pass=($("auth-pass")||{}).value||"", pass2=($("auth-pass2")||{}).value||"";
+  if(!validEmail(email)){setAuthMsg("err","Escribe un correo válido.");renderAll();return}
+  if(!isOwnerEmail(email)){
+    setAuthMsg("err","Ese correo no es del dueño ni admin. Si eres cliente, crea tu cuenta en Cliente > Mi perfil.");
+    renderAll();return;
+  }
+  if(pass.length<8){setAuthMsg("err","Crea una contraseña de al menos 8 caracteres.");renderAll();return}
+  if(pass!==pass2){setAuthMsg("err","Las contraseñas no coinciden. Repítela igual en los dos campos.");renderAll();return}
+  auth.busy=true;renderAll();
+  var r=await sb.auth.signUp({email:email,password:pass,
+    options:{emailRedirectTo:SITE_URL}});
+  auth.busy=false;
+  /* Correo que ya tenía cuenta/invitación: Supabase no le cambia la
+     contraseña con un registro nuevo (responde sin identidad nueva). */
+  var yaExiste=(r.error&&/already registered|already exists/i.test(r.error.message||""))
+    ||(r.data&&r.data.user&&r.data.user.identities&&r.data.user.identities.length===0);
+  if(yaExiste){
+    auth.mode="password";
+    setAuthMsg("err","Ese correo ya tiene cuenta. Inicia sesión con tu contraseña; si todavía no la creaste, toca «¿Olvidaste tu contraseña?» y créala desde el enlace.");
+    renderAll();return;
+  }
+  if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
+  if(r.data&&r.data.session){
+    setAuthMsg("ok","Cuenta creada. Verificando tu rol de dueño/admin…");
+  }else{
+    auth.mode="password";
+    setAuthMsg("ok","Cuenta creada. Te enviamos un correo a "+email+" para confirmarla; ábrelo y luego inicia sesión aquí con tu correo y tu contraseña.");
+  }
+  renderAll();
+}
 async function sendOtp(ev){
   if(ev)ev.preventDefault(); if(!sb||auth.busy)return;
   var email=readAuthEmail();
@@ -1610,12 +1741,12 @@ async function verifyOtp(ev){
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
   setAuthMsg("","");
 }
-/* Sirve para crear la primera contraseña (admin invitado que aún no
-   tiene) y para recuperarla: Supabase manda un enlace y al abrirlo
-   la página pide crear la contraseña (ver AUTH_LINK / auth.setPass). */
+/* Recuperar la contraseña (o crearla si la cuenta ya existía por
+   invitación y aún no tiene): Supabase manda un enlace y al abrirlo
+   la página pide la contraseña nueva (ver AUTH_LINK / auth.setPass).
+   Crear una cuenta nueva ya no usa enlace: es signUpOwner directo. */
 async function sendRecovery(ev){
   ev.preventDefault(); if(!sb||auth.busy)return;
-  var creating=auth.mode==="create";
   var email=readAuthEmail();
   if(!validEmail(email)){setAuthMsg("err","Escribe un correo válido.");renderAll();return}
   auth.busy=true;renderAll();
@@ -1623,9 +1754,7 @@ async function sendRecovery(ev){
   auth.busy=false;
   if(r.error){setAuthMsg("err",authErrorText(r.error));renderAll();return}
   auth.mode="password";
-  setAuthMsg("ok",creating
-    ? "Si "+email+" tiene invitación o cuenta del equipo, te llegará un correo con un enlace para crear tu contraseña. Ábrelo y créala ahí; el enlace vence por seguridad."
-    : "Si "+email+" tiene cuenta del equipo, te llegará un correo para crear una contraseña nueva. El enlace vence por seguridad.");
+  setAuthMsg("ok","Si "+email+" tiene cuenta del dueño/admin, te llegará un correo para crear una contraseña nueva. El enlace vence por seguridad.");
   renderAll();
 }
 async function saveNewPassword(ev){
@@ -1669,6 +1798,9 @@ function authCard(view){
   var msg=auth.msg?'<div class="auth-msg '+auth.msgKind+'" role="status">'+esc(auth.msg)+'</div>':"";
   var emailField='<div class="auth-field"><label for="auth-email">Correo</label>'
     +'<input id="auth-email" type="email" autocomplete="email" inputmode="email" placeholder="tu@correo.com" value="'+esc(auth.email)+'" oninput="auth.email=this.value" required></div>';
+  var tabs='<div class="ps-tabs" role="tablist" aria-label="Acceso del dueño y admin">'
+    +'<button class="'+(auth.mode!=="signup"?"on":"")+'" onclick="authGo(\'password\')">Iniciar sesión</button>'
+    +'<button class="'+(auth.mode==="signup"?"on":"")+'" onclick="authGo(\'signup\')">Crear cuenta</button></div>';
   var body="";
   if(auth.setPass){
     var invite=auth.setPass==="invite";
@@ -1684,16 +1816,20 @@ function authCard(view){
       +'<input id="auth-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
       +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
       +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":(invite?"Crear mi contraseña":"Guardar contraseña"))+'</button></form>';
-  }else if(auth.mode==="create"){
-    body='<p class="auth-sub">¿Te invitaron como dueño o admin y aún no tienes contraseña? Escribe tu correo del equipo y te mandamos un enlace para crearla.</p>'+msg
-      +'<form onsubmit="sendRecovery(event)">'+emailField
-      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Enviando…":"Enviar enlace para crearla")+'</button></form>'
-      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Ya tengo contraseña, entrar</button></div>';
+  }else if(auth.mode==="signup"){
+    body=tabs+'<p class="auth-sub">Crea tu cuenta de dueño o admin: tu correo y la contraseña que quieras, repetida dos veces. Solo entran los correos del dueño y admin, con su rol asignado.</p>'+msg
+      +'<form onsubmit="signUpOwner(event)">'+emailField
+      +'<div class="auth-field"><label for="auth-pass">Crea tu contraseña</label>'
+      +'<input id="auth-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
+      +'<div class="auth-field"><label for="auth-pass2">Repítela</label>'
+      +'<input id="auth-pass2" type="password" autocomplete="new-password" minlength="8" placeholder="La misma contraseña" required></div>'
+      +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para iniciar sesión con tu correo.</p>'
+      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Creando tu cuenta…":"Crear cuenta")+'</button></form>';
   }else if(auth.mode==="otp-email"){
     body='<p class="auth-sub">Te enviamos un código de acceso a tu correo, válido por tiempo limitado. Sin contraseña.</p>'+msg
       +'<form onsubmit="sendOtp(event)">'+emailField
       +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Enviando…":"Enviarme el código")+'</button></form>'
-      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Entrar con contraseña</button></div>';
+      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Iniciar sesión con contraseña</button></div>';
   }else if(auth.mode==="otp-code"){
     var wait=Math.max(0,Math.ceil((auth.resendAt-Date.now())/1000));
     body='<p class="auth-sub">Escribe el código que llegó a <b>'+esc(auth.email)+'</b>. Vence pronto; si ya no sirve, pide otro.</p>'+msg
@@ -1704,7 +1840,7 @@ function authCard(view){
       +'<div class="auth-links">'
       +'<button type="button" id="otp-resend" onclick="sendOtp()" '+(wait?"disabled":"")+'>'
       +(wait?"Reenviar código en "+wait+" s":"Reenviar código")+'</button>'
-      +'<button type="button" onclick="authGo(\'password\')">Entrar con contraseña</button></div>';
+      +'<button type="button" onclick="authGo(\'password\')">Iniciar sesión con contraseña</button></div>';
     if(wait)setTimeout(function tick(){
       var b=$("otp-resend"); if(!b||auth.mode!=="otp-code")return;
       var w=Math.max(0,Math.ceil((auth.resendAt-Date.now())/1000));
@@ -1715,21 +1851,20 @@ function authCard(view){
     body='<p class="auth-sub">Escribe tu correo y te mandamos un enlace para crear una contraseña nueva.</p>'+msg
       +'<form onsubmit="sendRecovery(event)">'+emailField
       +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Enviando…":"Enviar enlace de recuperación")+'</button></form>'
-      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Volver a entrar</button></div>';
+      +'<div class="auth-links"><button type="button" onclick="authGo(\'password\')">Volver a iniciar sesión</button></div>';
   }else{
-    body='<p class="auth-sub">Entra con tu correo del equipo para ver pedidos en vivo.</p>'+msg
+    body=tabs+'<p class="auth-sub">Inicia sesión con tu correo de dueño o admin y tu contraseña para ver pedidos en vivo.</p>'+msg
       +'<form onsubmit="signInPassword(event)">'+emailField
       +'<div class="auth-field"><label for="auth-pass">Contraseña</label>'
       +'<input id="auth-pass" type="password" autocomplete="current-password" placeholder="Tu contraseña" required></div>'
-      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Entrando…":"Entrar")+'</button></form>'
+      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Entrando…":"Iniciar sesión")+'</button></form>'
       +'<div class="auth-links">'
-      +'<button type="button" onclick="authGo(\'create\')">¿Primera vez? Crea tu contraseña</button>'
       +'<button type="button" onclick="authGo(\'forgot\')">¿Olvidaste tu contraseña?</button>'
       +'<button type="button" onclick="authGo(\'otp-email\')">Entrar con un código al correo</button></div>';
   }
   return '<div class="auth-wrap"><div class="auth-card">'
     +ownerTop()
-    +'<h2>'+(auth.setPass==="invite"?"Crea tu contraseña":auth.setPass?"Contraseña nueva":auth.mode==="create"?"Crea tu contraseña":"Acceso del equipo")+'</h2>'+body+'</div></div>';
+    +'<h2>'+(auth.setPass==="invite"?"Crea tu contraseña":auth.setPass?"Contraseña nueva":auth.mode==="signup"?"Crear cuenta":auth.mode==="forgot"?"Recuperar contraseña":auth.mode==="otp-email"||auth.mode==="otp-code"?"Código al correo":"Iniciar sesión")+'</h2>'+body+'</div></div>';
 }
 function profileBar(){
   var p=auth.profile||{};
@@ -1764,12 +1899,13 @@ function panelGate(view){
   if(!auth.user)return authCard(view);
   if(!isOwnerAdmin()){
     var faltaPerfil=isOwnerEmail(auth.user.email);
+    var rolActual=auth.profile&&auth.profile.role?roleLabel(auth.profile.role):"";
     return '<div class="auth-wrap"><div class="auth-card">'+ownerTop()+'<h2>'
-      +(faltaPerfil?"Tu perfil está en camino":"Este panel es solo del dueño")+'</h2>'
+      +(faltaPerfil?"Falta tu rol de dueño/admin":"Este panel es solo del dueño")+'</h2>'
       +'<p class="auth-sub">Entraste como <b>'+esc(auth.user.email||"")+'</b>. '
       +(faltaPerfil
-        ? 'Tu correo es del dueño/admin, pero todavía no tienes el perfil owner/admin asignado en Supabase. En cuanto te lo asignen, vuelve a entrar.'
-        : 'Este correo no tiene acceso al panel del dueño; solo entran los correos del dueño y admin. Tu cuenta de cliente sigue activa en Cliente.')
+        ? 'Tu correo es del dueño/admin'+(rolActual?', pero tu rol actual es <b>'+esc(rolActual)+'</b>':'')+' y el panel solo se abre con el rol owner/admin asignado en Supabase. En cuanto te lo asignen, vuelve a iniciar sesión.'
+        : 'Este correo'+(rolActual?' tiene rol de <b>'+esc(rolActual)+'</b> y':'')+' no tiene acceso al panel del dueño; solo entran los correos del dueño y admin con su rol asignado. Tu cuenta de cliente sigue activa en Cliente.')
       +'</p><button class="btn btn-brown" onclick="setView(\'cliente\')">Ir a Cliente</button>'
       +'<div class="auth-links"><button type="button" onclick="signOut()">Cerrar sesión</button></div></div></div>';
   }
@@ -1957,7 +2093,17 @@ async function loadProfile(){
   auth.profile=null;
   if(!sb||!auth.user)return;
   var r=await sb.from("profiles").select("id,email,role").eq("id",auth.user.id).maybeSingle();
-  if(!r.error&&r.data)auth.profile=r.data;
+  if(!r.error&&r.data){auth.profile=r.data;return}
+  /* Perfil creado por invitación antes de que existiera la cuenta:
+     puede traer el correo pero otro id. Se busca por el correo de la
+     sesión (nunca por un correo escrito a mano) y solo si ese correo
+     ya está confirmado en Supabase, para que nadie reclame el perfil
+     owner/admin de otro registrándose con su correo sin confirmarlo. */
+  if(auth.user.email&&auth.user.email_confirmed_at){
+    var r2=await sb.from("profiles").select("id,email,role")
+      .eq("email",String(auth.user.email).trim().toLowerCase()).maybeSingle();
+    if(!r2.error&&r2.data)auth.profile=r2.data;
+  }
 }
 async function onAuthUser(user){
   auth.user=user||null;auth.ready=true;
@@ -1975,8 +2121,8 @@ async function onAuthUser(user){
     if(auth.user&&isOwnerEmail(auth.user.email)){setView("dueno");return}
     if(auth.user){state.view="cliente";cust.open=true;renderAll();return}
     /* Enlace vencido o ya usado: sin sesión no se puede guardar. */
-    auth.setPass="";auth.mode="create";
-    setAuthMsg("err","Ese enlace ya venció o ya se usó. Escribe tu correo y te mandamos uno nuevo para crear tu contraseña.");
+    auth.setPass="";auth.mode="signup";
+    setAuthMsg("err","Ese enlace ya venció o ya se usó. Crea tu cuenta aquí con tu correo y tu contraseña, o inicia sesión si ya la tienes.");
     setCustMsg("err","Ese enlace ya venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?» o crea tu cuenta.");
   }
   renderAll();
@@ -1984,8 +2130,8 @@ async function onAuthUser(user){
 function initAuth(){
   if(!sb){auth.ready=true;return}
   if(AUTH_LINK.error&&!auth.setPass){
-    auth.mode="create";
-    setAuthMsg("err","Ese enlace ya venció o ya se usó. Escribe tu correo y te mandamos uno nuevo para crear tu contraseña.");
+    auth.mode="signup";
+    setAuthMsg("err","Ese enlace ya venció o ya se usó. Crea tu cuenta aquí con tu correo y tu contraseña, o inicia sesión si ya la tienes.");
     setCustMsg("err","Ese enlace ya venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?» o crea tu cuenta.");
   }
   sb.auth.onAuthStateChange(function(event,session){
@@ -2240,7 +2386,7 @@ function renderProfile(){
     body='<div class="ps-user"><span class="pf-ava" aria-hidden="true">'
       +esc(custDisplayName().charAt(0).toUpperCase()||"F")+'</span><div>'
       +'<b>'+esc(custDisplayName())+'</b><span>'+esc(auth.user.email||"")+'</span>'
-      +(isOwnerAdmin()?'<br><span class="p-role">'+esc(roleLabel(auth.profile.role))+'</span>':"")
+      +(auth.profile&&auth.profile.role?'<br><span class="p-role">'+esc(roleLabel(auth.profile.role))+'</span>':"")
       +'</div></div>'+msg
       +'<h3 class="ps-orders-t">Mis pedidos</h3>'
       +(mine.length?mine.map(function(o){return orderCard(o,true)}).join("")
@@ -2286,7 +2432,7 @@ function renderProfile(){
         +'<input id="cust-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
         +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
         +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
-        +(cust.busy?"Creando tu cuenta…":"Crear mi cuenta")+'</button></form>';
+        +(cust.busy?"Creando tu cuenta…":"Crear cuenta")+'</button></form>';
     }else if(cust.mode==="forgot"){
       body+='<form onsubmit="custForgot(event)">'+emailField
         +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
@@ -2295,7 +2441,7 @@ function renderProfile(){
     }else{
       body+='<form onsubmit="custSignIn(event)">'+emailField+passField
         +'<button class="btn btn-brown" '+(cust.busy?"disabled":"")+'>'
-        +(cust.busy?"Entrando…":"Entrar")+'</button></form>'
+        +(cust.busy?"Entrando…":"Iniciar sesión")+'</button></form>'
         +'<div class="auth-links"><button type="button" onclick="custGo(\'forgot\')">¿Olvidaste tu contraseña?</button></div>';
     }
   }
@@ -2393,9 +2539,11 @@ function updateOpenStatus(){
 
 /* ---------- inicio ---------- */
 (function init(){
+  restoreOrderState();
+  window.addEventListener("pagehide",persistOrderState);
   var m=parseInt(new URLSearchParams(location.search).get("mesa"),10);
   if(m>=1&&m<=5){
-    state.mesa=m; state.viaQR=true; state.screen="menu";
+    state.mesa=m; state.viaQR=true; state.screen="menu"; persistOrderState();
     setTimeout(function(){
       document.getElementById("pedir").scrollIntoView();
       toast("Estás en "+mesaLabel(m)+" · pide lo que se te antoje ☕");
