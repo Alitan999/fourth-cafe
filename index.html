@@ -775,6 +775,16 @@ footer a{color:var(--ds-ink);text-underline-offset:3px}
 .auth-links button{background:none;border:0;color:var(--ds-accent-ink);font-weight:600;
   font-size:14.5px;padding:9px 6px;min-height:40px;text-decoration:underline;text-underline-offset:3px}
 .auth-links button:disabled{color:var(--ds-muted-ink);text-decoration:none;cursor:default}
+/* salida siempre visible de las pantallas de acceso del dueño */
+.auth-back{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--ds-line);
+  background:var(--ds-soft);color:var(--ds-ink);border-radius:999px;padding:10px 18px;
+  font-size:14.5px;font-weight:600;min-height:44px;margin-bottom:20px;
+  transition:background .2s ease}
+.auth-back:hover{background:#E9E4DA}
+.auth-back:active{background:#E9E4DA}
+.pass-box .btn-cream{margin-left:8px}
+@media(max-width:560px){.pass-box .btn-cream{margin-left:0;margin-top:10px}}
+@media(prefers-reduced-motion:reduce){.auth-back{transition:none}}
 .auth-msg{border-radius:12px;padding:13px 15px;font-size:14.5px;line-height:1.55;margin-bottom:16px}
 .auth-msg.err{background:#fbeae8;color:#8c2b1f;border:1px solid #f0c4bd}
 .auth-msg.ok{background:#e2f2e4;color:#1e7a43;border:1px solid #bfe3c8}
@@ -1371,10 +1381,15 @@ function closeSession(){
 /* ---------- navegación ---------- */
 function updateHeader(){
   var sec=$("cup-scroll");
-  var past=!sec||sec.getBoundingClientRect().bottom<=90;
+  var past=!sec||sec.getBoundingClientRect().bottom<=210;
   document.querySelector("header").classList.toggle("show",state.view!=="cliente"||past);
 }
-function setView(v,keepScroll){
+function setView(v,keepScroll,homeTop){
+  var prev=state.view;
+  /* Navegación manual manda: un evento de sesión que llegue tarde
+     (recuperación/invitación) ya no regresa al usuario al panel
+     después de que tocó Cliente. */
+  if(typeof auth!=="undefined"&&auth)auth.setPassRouted=true;
   state.view=v;
   ["cliente","dueno"].forEach(function(x){
     $("view-"+x).classList.toggle("on",x===v);
@@ -1383,8 +1398,24 @@ function setView(v,keepScroll){
     if(x!=="cliente")$("view-"+x+"-main").classList.toggle("on",x===v);
   });
   renderAll();
+  if(!keepScroll){
+    if(v==="cliente"&&prev==="dueno"&&!homeTop){
+      /* Salir del panel aterriza en Pedir, con el encabezado y el
+         selector Cliente/Dueño visibles; no al inicio de la
+         animación del vaso, donde el encabezado se esconde y
+         parecía que Cliente no jalaba. */
+      var el=document.getElementById("pedir");
+      if(el){
+        /* salto directo (sin el scroll suave de la página) a Pedir,
+           dejando el encabezado con Cliente/Dueño a la vista */
+        var y=Math.max(0,el.getBoundingClientRect().top+window.scrollY-150);
+        window.scrollTo({top:y,behavior:"instant"});
+      }else window.scrollTo({top:0});
+    }else{
+      window.scrollTo({top:0,behavior:"smooth"});
+    }
+  }
   updateHeader();
-  if(!keepScroll)window.scrollTo({top:0,behavior:"smooth"});
 }
 function goSection(e,id){
   e.preventDefault();
@@ -1393,7 +1424,7 @@ function goSection(e,id){
   if(el)setTimeout(function(){el.scrollIntoView({behavior:"smooth",block:"start"})},30);
   return false;
 }
-function goHome(e){e.preventDefault();setView("cliente");return false}
+function goHome(e){e.preventDefault();setView("cliente",false,true);return false}
 function headerOrder(e){e.preventDefault();if(state.view!=="cliente")setView("cliente",true);setTimeout(scrollToPhone,30);return false}
 function scrollToPhone(){var el=document.getElementById("pedir");if(el)el.scrollIntoView({behavior:"smooth",block:"start"})}
 function go(screen){state.screen=screen;renderPhone();scrollToPhone()}
@@ -1785,6 +1816,23 @@ async function signOut(){
   auth.setPass="";auth.showPassForm=false;setAuthMsg("","");
   renderAll();
 }
+/* Salida de la pantalla de contraseña nueva (y de todo el acceso
+   del dueño): Volver deja la sesión como está —al regresar a Dueño
+   el formulario sigue ahí, con su salida visible— y Salir además
+   cierra la sesión. Ninguna de las dos deja al usuario atrapado. */
+function volverACliente(){
+  auth.showPassForm=false;
+  setView("cliente");
+}
+function salirDelPanel(){
+  auth.setPass="";auth.showPassForm=false;auth.mode="password";setAuthMsg("","");
+  setView("cliente");
+  signOut();
+}
+function authBackBtn(){
+  return '<button type="button" class="auth-back" onclick="volverACliente()">'
+    +'<span aria-hidden="true">←</span> Salir / Volver a Cliente</button>';
+}
 
 /* Hasta arriba del panel del dueño: una persona, para que se sepa
    que es del dueño (el cliente lleva la suya abajo, en Mi perfil). */
@@ -1815,7 +1863,9 @@ function authCard(view){
       +'<div class="auth-field"><label for="auth-new-pass2">Repítela</label>'
       +'<input id="auth-new-pass2" type="password" autocomplete="new-password" minlength="8" required></div>'
       +'<p class="pass-hint">Usa al menos 8 caracteres. Esta será tu contraseña para entrar con tu correo.</p>'
-      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":(invite?"Crear mi contraseña":"Guardar contraseña"))+'</button></form>';
+      +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":(invite?"Crear mi contraseña":"Guardar contraseña"))+'</button></form>'
+      +'<button type="button" class="btn btn-cream" style="margin-top:10px" onclick="volverACliente()">← Volver a Cliente</button>'
+      +'<div class="auth-links"><button type="button" onclick="salirDelPanel()">Salir y cerrar sesión</button></div>';
   }else if(auth.mode==="signup"){
     body=tabs+'<p class="auth-sub">Crea tu cuenta de dueño o admin: tu correo y la contraseña que quieras, repetida dos veces. Solo entran los correos del dueño y admin, con su rol asignado.</p>'+msg
       +'<form onsubmit="signUpOwner(event)">'+emailField
@@ -1863,6 +1913,7 @@ function authCard(view){
       +'<button type="button" onclick="authGo(\'otp-email\')">Entrar con un código al correo</button></div>';
   }
   return '<div class="auth-wrap"><div class="auth-card">'
+    +authBackBtn()
     +ownerTop()
     +'<h2>'+(auth.setPass==="invite"?"Crea tu contraseña":auth.setPass?"Contraseña nueva":auth.mode==="signup"?"Crear cuenta":auth.mode==="forgot"?"Recuperar contraseña":auth.mode==="otp-email"||auth.mode==="otp-code"?"Código al correo":"Iniciar sesión")+'</h2>'+body+'</div></div>';
 }
@@ -1887,14 +1938,15 @@ function ownerPassBox(){
     +'<input id="auth-pass-new" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>'
     +'<div class="auth-field"><label for="auth-pass-new2">Repítela</label>'
     +'<input id="auth-pass-new2" type="password" autocomplete="new-password" minlength="8" required></div>'
-    +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":"Guardar contraseña")+'</button></form></div>';
+    +'<button class="btn btn-brown" '+(auth.busy?"disabled":"")+'>'+(auth.busy?"Guardando…":"Guardar contraseña")+'</button>'
+    +'<button type="button" class="btn btn-cream" onclick="toggleOwnerPassForm()">Cancelar</button></form></div>';
 }
 /* Devuelve el HTML de acceso si el panel no debe mostrarse todavía. */
 function panelGate(view){
-  if(!sb)return '<div class="auth-wrap"><div class="auth-card">'+ownerTop()+'<h2>Acceso del equipo</h2>'
+  if(!sb)return '<div class="auth-wrap"><div class="auth-card">'+authBackBtn()+ownerTop()+'<h2>Acceso del equipo</h2>'
     +'<p class="auth-sub">No se pudo cargar el acceso. Revisa tu conexión y recarga la página.</p></div></div>';
   if(auth.setPass&&auth.user&&isOwnerEmail(auth.user.email))return authCard(view);
-  if(!auth.ready)return '<div class="auth-wrap"><div class="auth-card">'+ownerTop()+'<h2>Acceso del equipo</h2>'
+  if(!auth.ready)return '<div class="auth-wrap"><div class="auth-card">'+authBackBtn()+ownerTop()+'<h2>Acceso del equipo</h2>'
     +'<p class="auth-sub">Cargando tu sesión…</p></div></div>';
   if(!auth.user)return authCard(view);
   if(!isOwnerAdmin()){
